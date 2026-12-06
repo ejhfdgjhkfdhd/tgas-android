@@ -1,46 +1,84 @@
+
 name: Build Android APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
 
 env:
   ANDROID_API: "33"
   ANDROID_MINAPI: "21"
   ANDROID_SDK_ROOT: "/home/runner/.buildozer/android/platform/android-sdk"
-  ANDROID_BUILD_TOOLS_VERSION: "33.0.2"
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: "3.11"
 
-      - name: Install system dependencies
+      - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git zip unzip openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev libssl-dev
-          python -m pip install --upgrade pip buildozer cython==0.29.36 virtualenv setuptools
+          sudo apt-get install -y \
+            git zip unzip openjdk-17-jdk \
+            autoconf libtool pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev \
+            cmake libffi-dev libssl-dev
 
-      - name: Cache buildozer
+          python -m pip install --upgrade pip
+          python -m pip install \
+            buildozer cython==0.29.36 virtualenv setuptools
+
+      - name: Cache Buildozer
         uses: actions/cache@v4
         with:
           path: |
             ~/.buildozer
             .buildozer
-          key: buildozer-${{ runner.os }}-py311-v4-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-${{ runner.os }}-py311-v5-${{ hashFiles('buildozer.spec') }}
 
+      # Bootstrap: download Android SDK and NDK.
+      # The first attempt may stop because Build Tools are not installed yet.
+      - name: Initialize Android SDK
+        run: |
+          buildozer android debug || true
+
+      # Install stable SDK components manually.
+      - name: Install Android SDK packages
+        run: |
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
+          SDKMANAGER=$(find "$SDK" -type f -name sdkmanager | head -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" \
+            --sdk_root="$SDK" \
+            "platform-tools" \
+            "platforms;android-33" \
+            "build-tools;33.0.2"
+
+          echo "Android SDK packages installed."
+
+      # Actual APK build.
       - name: Build APK
-        run: buildozer android debug
+        run: |
+          buildozer android debug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: tgas-android-apk
           path: bin/*.apk
+          if-no-files-found: error
+
