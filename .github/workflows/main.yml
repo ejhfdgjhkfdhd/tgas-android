@@ -1,5 +1,4 @@
-
-name: Build Android APK
+name: Build TGAS APK
 
 on:
   workflow_dispatch:
@@ -12,82 +11,80 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-      # 1. Download project
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Install Python
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      # 3. Install Java
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      # 4. Install Linux dependencies
       - name: Install system dependencies
         run: |
           sudo apt-get update
-
           sudo apt-get install -y \
-            git \
-            zip \
-            unzip \
-            autoconf \
-            automake \
-            autopoint \
-            gettext \
-            libtool \
-            libltdl-dev \
-            pkg-config \
+            git zip unzip \
+            autoconf automake autopoint gettext \
+            libtool libltdl-dev pkg-config \
+            build-essential \
+            libffi-dev libssl-dev \
             zlib1g-dev \
-            libncurses5-dev \
-            libncursesw5-dev \
-            libtinfo6 \
-            cmake \
-            libffi-dev \
-            libssl-dev
+            libncurses5-dev libncursesw5-dev \
+            libtinfo5 \
+            cmake
 
-      # 5. Install Buildozer
-      - name: Install Buildozer
+      - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip setuptools wheel
+          pip install buildozer==1.6.0
+          pip install Cython==0.29.36
 
-          python -m pip install \
-            buildozer \
-            cython==0.29.36 \
-            virtualenv
+      - name: Initialize Android SDK
+        run: |
+          buildozer android debug || true
 
-          buildozer --version
+      - name: Install stable Android SDK packages
+        run: |
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
 
-      # 6. Build Android APK
+          SDKMANAGER=$(find "$SDK" -type f -name sdkmanager | head -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" \
+            --sdk_root="$SDK" \
+            --channel=0 \
+            "platform-tools" \
+            "platforms;android-33" \
+            "build-tools;33.0.2"
+
+          if [ ! -x "$SDK/build-tools/33.0.2/aidl" ]; then
+            echo "ERROR: AIDL not found"
+            exit 1
+          fi
+
+      - name: Lock Android SDK version
+        run: |
+          sed -i \
+            's/^android.skip_update = False/android.skip_update = True/' \
+            buildozer.spec
+
       - name: Build APK
         run: |
           buildozer -v android debug
 
-      # 7. Upload APK
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TGAS-Android-APK
+          name: TGAS-APK
           path: bin/*.apk
           if-no-files-found: error
-          retention-days: 14
-
-      # 8. Save logs if build fails
-      - name: Upload build logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: TGAS-Build-Logs
-          path: |
-            .buildozer/**/*.log
-            .buildozer/**/*.txt
-          if-no-files-found: ignore
-          retention-days: 7
-
