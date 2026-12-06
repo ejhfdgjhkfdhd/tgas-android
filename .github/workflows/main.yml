@@ -7,9 +7,13 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
 
     steps:
       - name: Checkout repository
@@ -26,6 +30,19 @@ jobs:
         with:
           python-version: "3.11"
 
+      # Сохраняем Android SDK, NDK и python-for-android
+      # между запусками, чтобы не скачивать всё заново.
+      - name: Cache Android build environment
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            ~/.gradle
+            ~/.cache/pip
+          key: ${{ runner.os }}-tgas-android-${{ hashFiles('buildozer.spec') }}-v1
+          restore-keys: |
+            ${{ runner.os }}-tgas-android-
+
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -37,6 +54,7 @@ jobs:
             libffi-dev libssl-dev \
             zlib1g-dev \
             libncurses5-dev libncursesw5-dev \
+            libtinfo6 \
             cmake
 
       - name: Install Python dependencies
@@ -48,70 +66,165 @@ jobs:
       - name: Check Buildozer configuration
         run: |
           buildozer --version
-          grep -nE "android\\.(build_tools|api|minapi|ndk|skip_update)" buildozer.spec
+          echo "========== BUILD CONFIGURATION =========="
+          grep -nE "android\\.(api|minapi|ndk|skip_update|accept_sdk_license)" buildozer.spec
 
-      - name: Initialize Android SDK
+      # На первом запуске Buildozer создаёт SDK.
+      # Отсутствие AIDL на этом этапе ожидаемо:
+      # следующий шаг устанавливает Build Tools.
+      - name: Bootstrap Android SDK
+        shell: bash
         run: |
-          buildozer android debug 2>&1 | tee initialize.log
-        continue-on-error: true
-
-      - name: Install stable Android SDK packages
-        run: |
-          set -e
+          set -euo pipefail
 
           SDK="$HOME/.buildozer/android/platform/android-sdk"
-          SDKMANAGER=$(find "$SDK" -type f -name sdkmanager -print -quit)
+          SDKMANAGER="$SDK/tools/bin/sdkmanager"
 
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "Android SDK command-line tools not found."
+            echo "Preparing SDK..."
+
+            rm -rf "$SDK"
+
+            set +e
+            buildozer android debug > initialize.log 2>&1
+            INIT_STATUS=$?
+            set -e
+
+            if [ ! -x "$SDKMANAGER" ]; then
+              echo "ERROR: SDK manager was not created."
+              tail -n 100 initialize.log || true
+              exit 1
+            fi
+
+            if [ "$INIT_STATUS" -ne 0 ] && ! grep -qi "Aidl not found" initialize.log; then
+              echo "ERROR: SDK initialization failed for another reason."
+              tail -n 100 initialize.log || true
+              exit "$INIT_STATUS"
+            fi
+
+            echo "SDK initialized. Proceeding to Build Tools installation."
+          else
+            echo "Cached Android SDK found."
+            : > initialize.log
+          fi
+
+      # Устанавливаем именно ту версию, которую используем.
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
+          SDKMANAGER="$SDK/tools/bin/sdkmanager"
+
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager does not exist:"
+            echo "$SDKMANAGER"
             exit 1
           fi
 
-          echo "SDK: $SDK"
-          echo "SDKMANAGER: $SDKMANAGER"
+          echo "SDK ROOT: $SDK"
+          echo "SDK MANAGER: $SDKMANAGER"
 
+          # Принимаем лицензии.
+          set +e
+          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses > sdk-licenses.log 2>&1
+          LICENSE_STATUS=${PIPESTATUS[1]}
+          set -e
+
+          if [ "$LICENSE_STATUS" -ne 0 ]; then
+            cat sdk-licenses.log
+            echo "ERROR: Could not accept Android SDK licenses."
+            exit "$LICENSE_STATUS"
+          fi
+
+          # Устанавливаем необходимые компоненты.
+          set +e
           yes | "$SDKMANAGER" \
             --sdk_root="$SDK" \
             --channel=0 \
             "platform-tools" \
             "platforms;android-33" \
-            "build-tools;37.0.0"
+            "build-tools;33.0.2" \
+            > sdk-install.log 2>&1
 
-          echo "========== INSTALLED BUILD TOOLS =========="
-          ls -la "$SDK/build-tools/"
+          INSTALL_STATUS=${PIPESTATUS[1]}
+          set -e
 
-          echo "========== AIDL CHECK =========="
-          test -x "$SDK/build-tools/37.0.0/aidl"
-          "$SDK/build-tools/37.0.0/aidl" || true
+          cat sdk-install.log
 
-          echo "AIDL FOUND"
+          if [ "$INSTALL_STATUS" -ne 0 ]; then
+            echo "ERROR: Android SDK package installation failed."
+            exit "$INSTALL_STATUS"
+          fi
 
-      - name: Verify Android SDK
-        run: |
-          SDK="$HOME/.buildozer/android/platform/android-sdk"
+          # Убираем другие версии Build Tools,
+          # чтобы Buildozer использовал только 33.0.2.
+          for DIR in "$SDK"/build-tools/*; do
+            [ -d "$DIR" ] || continue
 
-          echo "Build Tools:"
-          ls -la "$SDK/build-tools/37.0.0/"
+            if [ "$(basename "$DIR")" != "33.0.2" ]; then
+              rm -rf "$DIR"
+            fi
+          done
 
-          echo "AIDL:"
-          test -f "$SDK/build-tools/37.0.0/aidl"
+          echo "========== BUILD TOOLS =========="
+          ls -la "$SDK/build-tools/33.0.2/"
 
-          echo "Android platform:"
+          # Проверяем наличие исполняемого AIDL.
+          AIDL="$SDK/build-tools/33.0.2/aidl"
+
+          if [ ! -x "$AIDL" ]; then
+            echo "ERROR: AIDL is missing or not executable."
+            exit 1
+          fi
+
+          # Buildozer 1.6.0 ожидает код возврата 1
+          # при запуске AIDL без аргументов.
+          set +e
+          "$AIDL" > /dev/null 2>&1
+          AIDL_STATUS=$?
+          set -e
+
+          if [ "$AIDL_STATUS" -ne 1 ]; then
+            echo "ERROR: AIDL execution check failed."
+            echo "Exit code: $AIDL_STATUS"
+            exit 1
+          fi
+
+          # Проверяем остальные компоненты.
           test -d "$SDK/platforms/android-33"
+          test -x "$SDK/platform-tools/adb"
 
-          echo "SDK verification successful"
+          echo "SUCCESS: Android SDK is ready."
+          echo "SUCCESS: AIDL 33.0.2 works."
 
-      - name: Build APK
+      - name: Build TGAS APK
+        shell: bash
         run: |
-          set -o pipefail
+          set -euo pipefail
+
+          set +e
           buildozer -v android debug 2>&1 | tee build.log
-          RESULT=${PIPESTATUS[0]}
+          BUILD_STATUS=${PIPESTATUS[0]}
+          set -e
 
-          echo "========== BUILD ERRORS =========="
-          grep -niE "error|failed|traceback|exception|aidl" build.log | tail -n 100 || true
-          echo "========== BUILD END =========="
+          echo "========== BUILD DIAGNOSTICS =========="
 
-          exit "$RESULT"
+          grep -niE \
+            "error|failed|traceback|exception|aidl" \
+            build.log | tail -n 100 || true
+
+          echo "========== BUILD FINISHED =========="
+
+          if [ "$BUILD_STATUS" -ne 0 ]; then
+            echo "APK BUILD FAILED."
+            tail -n 100 build.log
+            exit "$BUILD_STATUS"
+          fi
+
+          echo "APK BUILD SUCCESSFUL."
 
       - name: Upload APK
         if: success()
@@ -127,6 +240,8 @@ jobs:
         with:
           name: TGAS-BUILD-LOG
           path: |
-            build.log
             initialize.log
+            sdk-licenses.log
+            sdk-install.log
+            build.log
           if-no-files-found: warn
