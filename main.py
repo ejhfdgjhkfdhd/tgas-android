@@ -4,6 +4,7 @@ import os
 import random
 import threading
 import time
+import traceback
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -15,8 +16,15 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.switch import Switch
 from kivy.uix.textinput import TextInput
 
-from telethon import TelegramClient
-from telethon.errors import FloodWaitError, SessionPasswordNeededError
+TELETHON_IMPORT_ERROR = None
+try:
+    from telethon import TelegramClient
+    from telethon.errors import FloodWaitError, SessionPasswordNeededError
+except Exception as exc:
+    TelegramClient = None
+    FloodWaitError = Exception
+    SessionPasswordNeededError = Exception
+    TELETHON_IMPORT_ERROR = f"{exc}\n{traceback.format_exc()}"
 
 APP_TITLE = "TGAS - TG Auto Sender"
 MIN_INTERVAL_SEC = 60
@@ -48,131 +56,149 @@ class TGASApp(App):
     title = APP_TITLE
 
     def build(self):
-        os.makedirs(self.user_data_dir, exist_ok=True)
-        self.settings_path = os.path.join(self.user_data_dir, "tgas_mobile_settings.json")
-        saved = load_local_settings(self.settings_path)
-
-        saved_chats = saved.get("chats", [])
-        if not isinstance(saved_chats, list):
-            saved_chats = []
-
-        saved_interval = saved.get("interval", MIN_INTERVAL_SEC)
         try:
-            saved_interval = max(MIN_INTERVAL_SEC, int(saved_interval))
-        except Exception:
-            saved_interval = MIN_INTERVAL_SEC
+            os.makedirs(self.user_data_dir, exist_ok=True)
+            self.settings_path = os.path.join(self.user_data_dir, "tgas_mobile_settings.json")
+            saved = load_local_settings(self.settings_path)
 
-        self.loop = asyncio.new_event_loop()
-        threading.Thread(
-            target=lambda: (asyncio.set_event_loop(self.loop), self.loop.run_forever()),
-            daemon=True,
-        ).start()
+            saved_chats = saved.get("chats", [])
+            if not isinstance(saved_chats, list):
+                saved_chats = []
 
-        self.client = None
-        self.sending = False
-        self.sent_count = 0
+            saved_interval = saved.get("interval", MIN_INTERVAL_SEC)
+            try:
+                saved_interval = max(MIN_INTERVAL_SEC, int(saved_interval))
+            except Exception:
+                saved_interval = MIN_INTERVAL_SEC
 
-        root = BoxLayout(orientation="vertical", padding=10, spacing=8)
+            self.client = None
+            self.sending = False
+            self.sent_count = 0
 
-        # Статус и счётчики
-        top_bar = BoxLayout(size_hint_y=None, height=34, spacing=8)
-        self.status_lbl = Label(text="Статус: не выполнен вход", halign="left", valign="middle")
-        self.status_lbl.bind(size=self._sync_text_size)
-        self.counter_lbl = Label(text="Отправлено: 0", size_hint_x=0.45)
-        top_bar.add_widget(self.status_lbl)
-        top_bar.add_widget(self.counter_lbl)
-        root.add_widget(top_bar)
+            root = BoxLayout(orientation="vertical", padding=10, spacing=8)
 
-        self.timer_lbl = Label(text="Следующая: —", size_hint_y=None, height=26, halign="left")
-        self.timer_lbl.bind(size=self._sync_text_size)
-        root.add_widget(self.timer_lbl)
+            # Статус и счётчики
+            top_bar = BoxLayout(size_hint_y=None, height=34, spacing=8)
+            self.status_lbl = Label(text="Статус: не выполнен вход", halign="left", valign="middle")
+            self.status_lbl.bind(size=self._sync_text_size)
+            self.counter_lbl = Label(text="Отправлено: 0", size_hint_x=0.45)
+            top_bar.add_widget(self.status_lbl)
+            top_bar.add_widget(self.counter_lbl)
+            root.add_widget(top_bar)
 
-        # Аккаунт
-        self.phone_input = TextInput(
-            text=saved.get("phone", "+380"),
-            hint_text="Номер (+380...)",
-            multiline=False,
-            size_hint_y=None,
-            height=42,
-        )
-        root.add_widget(self.phone_input)
+            self.timer_lbl = Label(text="Следующая: —", size_hint_y=None, height=26, halign="left")
+            self.timer_lbl.bind(size=self._sync_text_size)
+            root.add_widget(self.timer_lbl)
 
-        auth_row = BoxLayout(size_hint_y=None, height=42, spacing=8)
-        self.login_btn = Button(text="Войти")
-        self.login_btn.bind(on_press=self.on_login)
-        self.logout_btn = Button(text="Выйти")
-        self.logout_btn.bind(on_press=self.on_logout)
-        auth_row.add_widget(self.login_btn)
-        auth_row.add_widget(self.logout_btn)
-        root.add_widget(auth_row)
-
-        # Чаты
-        self.chat_inputs = []
-        for i in range(MAX_CHATS):
-            val = saved_chats[i] if i < len(saved_chats) else ""
-            inp = TextInput(
-                text=str(val),
-                hint_text=f"Чат {i + 1}: ссылка или @username",
+            # Аккаунт
+            self.phone_input = TextInput(
+                text=saved.get("phone", "+380"),
+                hint_text="Номер (+380...)",
                 multiline=False,
                 size_hint_y=None,
-                height=40,
+                height=42,
             )
-            self.chat_inputs.append(inp)
-            root.add_widget(inp)
+            root.add_widget(self.phone_input)
 
-        # Сообщение
-        self.msg_input = TextInput(
-            text=saved.get("text", ""),
-            hint_text="Текст сообщения",
-            multiline=True,
-            size_hint_y=None,
-            height=80,
-        )
-        root.add_widget(self.msg_input)
+            auth_row = BoxLayout(size_hint_y=None, height=42, spacing=8)
+            self.login_btn = Button(text="Войти")
+            self.login_btn.bind(on_press=self.on_login)
+            self.logout_btn = Button(text="Выйти")
+            self.logout_btn.bind(on_press=self.on_logout)
+            auth_row.add_widget(self.login_btn)
+            auth_row.add_widget(self.logout_btn)
+            root.add_widget(auth_row)
 
-        # Интервал и разброс
-        cfg_row = BoxLayout(size_hint_y=None, height=40, spacing=8)
-        self.interval_input = TextInput(
-            text=str(saved_interval),
-            hint_text="Интервал (>=60)",
-            multiline=False,
-            input_filter="int",
-        )
-        jitter_box = BoxLayout(spacing=6, size_hint_x=0.65)
-        jitter_box.add_widget(Label(text="+0–15с"))
-        self.jitter_switch = Switch(active=bool(saved.get("jitter", True)))
-        jitter_box.add_widget(self.jitter_switch)
-        cfg_row.add_widget(self.interval_input)
-        cfg_row.add_widget(jitter_box)
-        root.add_widget(cfg_row)
+            # Чаты
+            self.chat_inputs = []
+            for i in range(MAX_CHATS):
+                val = saved_chats[i] if i < len(saved_chats) else ""
+                inp = TextInput(
+                    text=str(val),
+                    hint_text=f"Чат {i + 1}: ссылка или @username",
+                    multiline=False,
+                    size_hint_y=None,
+                    height=40,
+                )
+                self.chat_inputs.append(inp)
+                root.add_widget(inp)
 
-        # Старт / Стоп
-        act_row = BoxLayout(size_hint_y=None, height=46, spacing=8)
-        self.start_btn = Button(text="Запустить", disabled=True)
-        self.start_btn.bind(on_press=self.on_start)
-        self.stop_btn = Button(text="Остановить", disabled=True)
-        self.stop_btn.bind(on_press=self.on_stop)
-        act_row.add_widget(self.start_btn)
-        act_row.add_widget(self.stop_btn)
-        root.add_widget(act_row)
+            # Сообщение
+            self.msg_input = TextInput(
+                text=saved.get("text", ""),
+                hint_text="Текст сообщения",
+                multiline=True,
+                size_hint_y=None,
+                height=80,
+            )
+            root.add_widget(self.msg_input)
 
-        # Журнал
-        self.log_label = Label(
-            text="",
-            size_hint_y=None,
-            halign="left",
-            valign="top",
-            text_size=(None, None),
-        )
-        self.log_label.bind(texture_size=self._update_log_height, width=self._update_log_width)
+            # Интервал и разброс
+            cfg_row = BoxLayout(size_hint_y=None, height=40, spacing=8)
+            self.interval_input = TextInput(
+                text=str(saved_interval),
+                hint_text="Интервал (>=60)",
+                multiline=False,
+                input_filter="int",
+            )
+            jitter_box = BoxLayout(spacing=6, size_hint_x=0.65)
+            jitter_box.add_widget(Label(text="+0–15с"))
+            self.jitter_switch = Switch(active=bool(saved.get("jitter", True)))
+            jitter_box.add_widget(self.jitter_switch)
+            cfg_row.add_widget(self.interval_input)
+            cfg_row.add_widget(jitter_box)
+            root.add_widget(cfg_row)
 
-        scroll = ScrollView(size_hint=(1, 1))
-        scroll.add_widget(self.log_label)
-        self._log_scroll = scroll
-        root.add_widget(scroll)
+            # Старт / Стоп
+            act_row = BoxLayout(size_hint_y=None, height=46, spacing=8)
+            self.start_btn = Button(text="Запустить", disabled=True)
+            self.start_btn.bind(on_press=self.on_start)
+            self.stop_btn = Button(text="Остановить", disabled=True)
+            self.stop_btn.bind(on_press=self.on_stop)
+            act_row.add_widget(self.start_btn)
+            act_row.add_widget(self.stop_btn)
+            root.add_widget(act_row)
 
-        self.add_log("Готово к запуску.")
-        return root
+            # Журнал
+            self.log_label = Label(
+                text="",
+                size_hint_y=None,
+                halign="left",
+                valign="top",
+                text_size=(None, None),
+            )
+            self.log_label.bind(texture_size=self._update_log_height, width=self._update_log_width)
+
+            scroll = ScrollView(size_hint=(1, 1))
+            scroll.add_widget(self.log_label)
+            self._log_scroll = scroll
+            root.add_widget(scroll)
+
+            self.loop = asyncio.new_event_loop()
+            threading.Thread(
+                target=self._run_async_loop,
+                daemon=True,
+            ).start()
+
+            if TELETHON_IMPORT_ERROR:
+                self.add_log("Ошибка импорта Telethon:")
+                self.add_log(TELETHON_IMPORT_ERROR)
+            else:
+                self.add_log("Готово к запуску.")
+
+            return root
+        except Exception as exc:
+            err_box = BoxLayout(orientation="vertical", padding=10)
+            err_lbl = Label(text=f"Ошибка сборки UI:\n{exc}\n\n{traceback.format_exc()}")
+            err_box.add_widget(err_lbl)
+            return err_box
+
+    def _run_async_loop(self):
+        try:
+            asyncio.set_event_loop(self.loop)
+            self.loop.run_forever()
+        except Exception as exc:
+            self.add_log(f"Ошибка цикла asyncio: {exc}")
 
     def _sync_text_size(self, instance, value):
         instance.text_size = (instance.width, None)
@@ -190,8 +216,9 @@ class TGASApp(App):
         line = f"[{ts}] {text}"
 
         def _apply(_dt):
-            lines = (self.log_label.text + "\n" + line).strip().splitlines()[-120:]
-            self.log_label.text = "\n".join(lines)
+            if hasattr(self, "log_label") and self.log_label:
+                lines = (self.log_label.text + "\n" + line).strip().splitlines()[-120:]
+                self.log_label.text = "\n".join(lines)
 
         Clock.schedule_once(_apply, 0)
 
@@ -255,6 +282,9 @@ class TGASApp(App):
         )
 
     def on_login(self, _btn):
+        if TELETHON_IMPORT_ERROR or TelegramClient is None:
+            self.add_log("Telethon не загружен — вход недоступен.")
+            return
         phone = (self.phone_input.text or "").strip()
         if len("".join(ch for ch in phone if ch.isdigit())) < 7:
             self.add_log("Введите корректный номер телефона.")
@@ -268,7 +298,7 @@ class TGASApp(App):
             if self.client and self.client.is_connected():
                 await self.client.disconnect()
 
-            client = TelegramClient(sess, DEFAULT_API_ID, DEFAULT_API_HASH, loop=self.loop)
+            client = TelegramClient(sess, DEFAULT_API_ID, DEFAULT_API_HASH)
             await client.connect()
 
             if not await client.is_user_authorized():
