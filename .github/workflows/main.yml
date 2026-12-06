@@ -48,7 +48,7 @@ jobs:
       - name: Check Buildozer configuration
         run: |
           buildozer --version
-          grep -nE "android\\.build_tools_version|android\\.api|android\\.ndk" buildozer.spec
+          grep -nE "android\\.(build_tools|api|minapi|ndk|skip_update)" buildozer.spec
 
       - name: Initialize Android SDK
         run: |
@@ -57,29 +57,49 @@ jobs:
 
       - name: Install stable Android SDK packages
         run: |
+          set -e
+
           SDK="$HOME/.buildozer/android/platform/android-sdk"
-          SDKMANAGER=$(find "$SDK" -type f -name sdkmanager | head -n 1)
+          SDKMANAGER=$(find "$SDK" -type f -name sdkmanager -print -quit)
 
           if [ -z "$SDKMANAGER" ]; then
             echo "ERROR: sdkmanager not found"
             exit 1
           fi
 
+          echo "SDK: $SDK"
+          echo "SDKMANAGER: $SDKMANAGER"
+
           yes | "$SDKMANAGER" \
             --sdk_root="$SDK" \
             --channel=0 \
             "platform-tools" \
             "platforms;android-33" \
-            "build-tools;33.0.2"
+            "build-tools;37.0.0"
 
-          if [ ! -x "$SDK/build-tools/33.0.2/aidl" ]; then
-            echo "ERROR: AIDL not found"
-            exit 1
-          fi
+          echo "========== INSTALLED BUILD TOOLS =========="
+          ls -la "$SDK/build-tools/"
 
-      - name: Lock Android SDK version
+          echo "========== AIDL CHECK =========="
+          test -x "$SDK/build-tools/37.0.0/aidl"
+          "$SDK/build-tools/37.0.0/aidl" || true
+
+          echo "AIDL FOUND"
+
+      - name: Verify Android SDK
         run: |
-          sed -i 's/^android.skip_update = False/android.skip_update = True/' buildozer.spec
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
+
+          echo "Build Tools:"
+          ls -la "$SDK/build-tools/37.0.0/"
+
+          echo "AIDL:"
+          test -f "$SDK/build-tools/37.0.0/aidl"
+
+          echo "Android platform:"
+          test -d "$SDK/platforms/android-33"
+
+          echo "SDK verification successful"
 
       - name: Build APK
         run: |
