@@ -65,9 +65,6 @@ android.archs = arm64-v8a
 # (bool) enables Android auto backup feature (Android API >=23)
 android.allow_backup = True
 
-# (bool) If True, then automatically accept SDK license
-android.accept_sdk_license = True
-
 #
 # Python for android (p4a) specific
 #
