@@ -1142,10 +1142,16 @@ class TGASApp(App):
     def on_login(self, _btn):
 
         if TELETHON_IMPORT_ERROR or TelegramClient is None:
-            self.add_log(
-                "Telethon не загружен — вход недоступен."
-            )
-            return
+    self.add_log("ОШИБКА ИМПОРТА TELETHON:")
+
+    error_text = str(
+        TELETHON_IMPORT_ERROR or "TelegramClient is None"
+    )
+
+    for line in error_text.splitlines():
+        self.add_log(line)
+
+    return
 
         phone = self.phone_input.text.strip()
 
