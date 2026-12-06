@@ -1,3 +1,4 @@
+
 name: Build TGAS APK
 
 on:
@@ -46,7 +47,8 @@ jobs:
 
       - name: Initialize Android SDK
         run: |
-          buildozer android debug || true
+          buildozer android debug 2>&1 | tee initialize.log
+        continue-on-error: true
 
       - name: Install stable Android SDK packages
         run: |
@@ -77,11 +79,30 @@ jobs:
 
       - name: Build APK
         run: |
-          buildozer -v android debug
+          set -o pipefail
+          buildozer -v android debug 2>&1 | tee build.log
+          RESULT=${PIPESTATUS[0]}
+
+          echo "========== BUILD ERRORS =========="
+          grep -niE "error|failed|traceback|exception" build.log | tail -n 100 || true
+          echo "========== BUILD END =========="
+
+          exit "$RESULT"
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: TGAS-APK
           path: bin/*.apk
           if-no-files-found: error
+
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TGAS-BUILD-LOG
+          path: |
+            build.log
+            initialize.log
+          if-no-files-found: warn
