@@ -2,7 +2,6 @@
 [app]
 
 title = TGAS Auto Sender
-
 package.name = tgas
 package.domain = org.example
 
@@ -21,7 +20,6 @@ android.permissions = INTERNET,ACCESS_NETWORK_STATE,WAKE_LOCK
 android.api = 33
 android.minapi = 21
 android.ndk = 25b
-android.build_tools = 33.0.2
 
 android.skip_update = True
 android.accept_sdk_license = True
