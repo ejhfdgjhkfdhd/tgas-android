@@ -45,6 +45,11 @@ jobs:
           pip install buildozer==1.6.0
           pip install Cython==0.29.36
 
+      - name: Check Buildozer configuration
+        run: |
+          buildozer --version
+          grep -nE "android\\.build_tools_version|android\\.api|android\\.ndk" buildozer.spec
+
       - name: Initialize Android SDK
         run: |
           buildozer android debug 2>&1 | tee initialize.log
@@ -53,7 +58,6 @@ jobs:
       - name: Install stable Android SDK packages
         run: |
           SDK="$HOME/.buildozer/android/platform/android-sdk"
-
           SDKMANAGER=$(find "$SDK" -type f -name sdkmanager | head -n 1)
 
           if [ -z "$SDKMANAGER" ]; then
@@ -84,7 +88,7 @@ jobs:
           RESULT=${PIPESTATUS[0]}
 
           echo "========== BUILD ERRORS =========="
-          grep -niE "error|failed|traceback|exception" build.log | tail -n 100 || true
+          grep -niE "error|failed|traceback|exception|aidl" build.log | tail -n 100 || true
           echo "========== BUILD END =========="
 
           exit "$RESULT"
