@@ -36,7 +36,6 @@ jobs:
             libffi-dev libssl-dev \
             zlib1g-dev \
             libncurses5-dev libncursesw5-dev \
-            libtinfo5 \
             cmake
 
       - name: Install Python dependencies
@@ -74,9 +73,7 @@ jobs:
 
       - name: Lock Android SDK version
         run: |
-          sed -i \
-            's/^android.skip_update = False/android.skip_update = True/' \
-            buildozer.spec
+          sed -i 's/^android.skip_update = False/android.skip_update = True/' buildozer.spec
 
       - name: Build APK
         run: |
