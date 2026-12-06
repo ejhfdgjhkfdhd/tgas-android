@@ -5,6 +5,12 @@ on:
   push:
     branches: [ "main" ]
 
+env:
+  ANDROID_API: "33"
+  ANDROID_MINAPI: "21"
+  ANDROID_SDK_ROOT: "/home/runner/.buildozer/android/platform/android-sdk"
+  ANDROID_BUILD_TOOLS_VERSION: "33.0.2"
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -28,7 +34,7 @@ jobs:
           path: |
             ~/.buildozer
             .buildozer
-          key: buildozer-${{ runner.os }}-py311-v3-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-${{ runner.os }}-py311-v4-${{ hashFiles('buildozer.spec') }}
 
       - name: Build APK
         run: buildozer android debug
