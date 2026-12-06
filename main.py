@@ -767,8 +767,7 @@ class TGASApp(App):
         )
 
         self.jitter_switch = Switch(
-            active=bool(self.saved.get("jitter", True)),
-            active_color=BLUE,
+         active=bool(self.saved.get("jitter", True)),
         )
 
         jitter_box.add_widget(jitter_label)
